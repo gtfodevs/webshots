@@ -6,11 +6,13 @@
 //   npm run render -- <name>                        narrate + record + export -> out/<name>.mp4
 //   npm run list                                    list shots
 //   npm run doctor                                  check that everything needed is installed
+//   npm run phonemes -- "sentence"                  print Misaki phonemes for a line
 
 import { spawn } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { bustClipCache, stripPronunciationMarkup } from '../lib/pronounce.mjs';
 import { ROOT, resolveAsset, shotDir } from '../lib/serve.mjs';
 
 const [cmd, name, ...rest] = process.argv.slice(2);
@@ -120,6 +122,10 @@ async function cmdRender() {
   needShot();
   const argo = join(ROOT, 'node_modules', '@argo-video', 'cli', 'bin', 'argo.js');
   if (!existsSync(argo)) die('dependencies missing: run npm run setup');
+  const tts = (process.env.WEBSHOTS_TTS || '').trim().toLowerCase();
+  if (!tts || tts === 'kokoro') {
+    if (bustClipCache(ROOT, name)) console.log('Cleared cached voice clips because pronunciation changed.');
+  }
   const code = await run(process.execPath, [argo, 'pipeline', name, '-c', 'webshots.config.mjs'], { WEBSHOT: name });
   if (code !== 0) die(`render failed (exit ${code}); see the log above`);
   const raw = join(OUT, '.argo', `${name}.mp4`);
@@ -131,7 +137,9 @@ async function cmdRender() {
   if (c2 !== 0) die('ffmpeg could not finalize the video');
   for (const ext of ['srt', 'vtt']) {
     const f = join(OUT, '.argo', `${name}.${ext}`);
-    if (existsSync(f)) copyFileSync(f, join(OUT, `${name}.${ext}`));
+    if (!existsSync(f)) continue;
+    const clean = stripPronunciationMarkup(readFileSync(f, 'utf8'));
+    writeFileSync(join(OUT, `${name}.${ext}`), clean);
   }
   console.log(`\nDone: out/${name}.mp4  (subtitles: out/${name}.srt)`);
 }
@@ -163,12 +171,14 @@ async function cmdDoctor() {
   } catch {
     ok('Chromium (Playwright)', false, 'npx playwright install chromium');
   }
-  const tts = process.env.WEBSHOTS_TTS;
-  if (tts) {
+  const misaki = await checkMisaki();
+  ok(misaki.label, misaki.pass, misaki.fix);
+  const tts = (process.env.WEBSHOTS_TTS || '').trim().toLowerCase();
+  if (tts && tts !== 'kokoro') {
     const pkg = { openai: 'openai', elevenlabs: '@elevenlabs/elevenlabs-js' }[tts];
     let found = !!pkg;
     try { if (pkg) await import(pkg); } catch { found = false; }
-    ok(`cloud voice "${tts}"`, found, pkg ? `npm i ${pkg}` : 'WEBSHOTS_TTS must be openai or elevenlabs');
+    ok(`cloud voice "${tts}"`, found, pkg ? `npm i ${pkg}` : 'WEBSHOTS_TTS must be kokoro, openai, or elevenlabs');
   }
   for (const r of results) console.log(`  ${r.pass ? '✓' : '✗'} ${r.label}${r.pass ? '' : `  -> ${r.fix}`}`);
   const bad = results.filter((r) => !r.pass).length;
@@ -176,6 +186,53 @@ async function cmdDoctor() {
   if (bad) process.exit(1);
 }
 
-const commands = { doctor: cmdDoctor, new: cmdNew, preview: cmdPreview, check: cmdCheck, render: cmdRender, list: cmdList };
+function checkMisaki() {
+  const script = join(ROOT, 'scripts', 'misaki_g2p.py');
+  return new Promise((resolve) => {
+    import('../lib/misaki-client.mjs').then(({ pythonBin }) => {
+      const child = spawn(pythonBin(), [script, '--check'], { cwd: ROOT });
+      let out = '';
+      let err = '';
+      const timer = setTimeout(() => { child.kill(); resolve({ label: 'Misaki G2P', pass: false, fix: 'node scripts/setup-misaki.mjs' }); }, 180_000);
+      child.stdout.on('data', (chunk) => { out += chunk; });
+      child.stderr.on('data', (chunk) => { err += chunk; });
+      child.on('error', (error) => {
+        clearTimeout(timer);
+        resolve({ label: 'Misaki G2P', pass: false, fix: `${error.message}. Run node scripts/setup-misaki.mjs` });
+      });
+      child.on('exit', (code) => {
+        clearTimeout(timer);
+        const line = out.trim().split('\n').filter((row) => row.startsWith('{')).pop();
+        let msg = null;
+        try { msg = JSON.parse(line); } catch { /* the process did not print JSON */ }
+        if (code === 0 && msg?.ok) {
+          resolve({ label: `Misaki G2P ${msg.version} (eSpeak fallback)`, pass: true });
+        } else {
+          const why = msg?.error || err.trim().split('\n').slice(-3).join(' ') || `exit ${code}`;
+          resolve({ label: 'Misaki G2P', pass: false, fix: `${why}. Run node scripts/setup-misaki.mjs` });
+        }
+      });
+    }).catch((error) => resolve({ label: 'Misaki G2P', pass: false, fix: error.message }));
+  });
+}
+
+async function cmdPhonemes() {
+  const args = [name, ...rest].filter((arg) => arg != null && arg !== '');
+  const british = args.includes('--british');
+  const shotFlag = args.indexOf('--shot');
+  const shot = shotFlag >= 0 ? args[shotFlag + 1] : process.env.WEBSHOT;
+  const text = args.filter((arg, i) => arg !== '--british' && arg !== '--shot' && !(shotFlag >= 0 && i === shotFlag + 1)).join(' ').trim();
+  if (!text) die('usage: npm run phonemes -- "sentence" [--british] [--shot name]');
+  const { phonemize, shutdown } = await import('../lib/misaki-client.mjs');
+  const { applyLexicon, lexiconForUtterance } = await import('../lib/pronounce.mjs');
+  const prepared = applyLexicon(text, lexiconForUtterance(text, { root: ROOT, shot }), { british });
+  try {
+    console.log(await phonemize(prepared, { british }));
+  } finally {
+    await shutdown();
+  }
+}
+
+const commands = { doctor: cmdDoctor, new: cmdNew, preview: cmdPreview, check: cmdCheck, render: cmdRender, list: cmdList, phonemes: cmdPhonemes };
 if (!commands[cmd]) die(`unknown command "${cmd ?? ''}". Commands: ${Object.keys(commands).join(', ')}`);
 await commands[cmd]();

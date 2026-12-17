@@ -4,13 +4,15 @@
   "type": "module",
   "description": "Describe a video, get a narrated, animated MP4. GSAP stages + Argo (Kokoro voice, Playwright, ffmpeg), driven by Claude Code.",
   "scripts": {
-    "setup": "npm install && npx playwright install chromium && node scripts/webshots.mjs doctor",
+    "setup": "npm install && npx playwright install chromium && node scripts/setup-misaki.mjs && node scripts/webshots.mjs doctor",
     "doctor": "node scripts/webshots.mjs doctor",
     "new": "node scripts/webshots.mjs new",
     "preview": "node scripts/webshots.mjs preview",
     "check": "node scripts/webshots.mjs check",
     "render": "node scripts/webshots.mjs render",
-    "list": "node scripts/webshots.mjs list"
+    "list": "node scripts/webshots.mjs list",
+    "phonemes": "node scripts/webshots.mjs phonemes",
+    "test:pronunciation": "node scripts/test-pronunciation.mjs"
   },
   "dependencies": {
     "@argo-video/cli": "0.41.0",

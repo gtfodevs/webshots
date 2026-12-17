@@ -1,0 +1,6 @@
+# English grapheme-to-phoneme for Kokoro.
+# Upstream: https://github.com/hexgrad/misaki (0.9.4, main @ fba1236)
+# scripts/setup-misaki.mjs installs a CPU PyTorch wheel before this file,
+# then the spaCy en_core_web_sm model. Do not pip-install this file on its own
+# if you want the smaller CPU torch build.
+misaki[en] @ git+https://github.com/hexgrad/misaki.git@fba1236595f2d2bf21d414ba6e57d25256afada3

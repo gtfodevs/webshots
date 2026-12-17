@@ -16,7 +16,7 @@ You are the user's video maker. The user only describes the video they want ("a 
    - Windows: `winget install OpenJS.NodeJS FFmpeg`
 
    If you aren't allowed to install system software, tell the user in one sentence exactly what's missing and stop.
-2. **Install:** run `npm run setup` once. It installs the dependencies and Chromium, then runs a self-check. It takes a few minutes and downloads a few hundred MB, so tell the user that before you start.
+2. **Install:** run `npm run setup` once. It installs the Node dependencies, Chromium, and [Misaki](https://github.com/hexgrad/misaki) (the English pronunciation engine Kokoro was trained with) into a local Python environment, then runs a self-check. It takes a few minutes and downloads a few hundred MB, so tell the user that before you start. Misaki needs Python 3.8 through 3.13.
 
 ## 1. Name the video
 
@@ -35,7 +35,8 @@ That creates `shots/<name>/` with three files:
 ## 2. Write the narration (`<name>.scenes.json`)
 
 - Use 5–9 scenes, each 1–3 sentences (about 6–15 seconds spoken). Open with a hook and end with a punchline or takeaway.
-- Write for the ear: short sentences, numbers written the way they're spoken ("half a part per billion"), and no symbols, emoji or markdown.
+- Write for the ear: short sentences, and no emoji or markdown. Digits, money, and dates are fine (`$2.50`, `2024`, `3.14`); Misaki reads them. Writing the words out ("half a part per billion") is still fine.
+- To force a pronunciation, put it on the word: `[Kokoro](/kˈOkəɹO/)`. Subtitles show the word, not the phonemes. A dictionary works too; see **Pronunciation** below.
 - Be factually correct. Hedge real uncertainty ("scientists think…"). Never invent statistics.
 
 ## 3. Build the animation (`stage/index.html`)
@@ -91,18 +92,42 @@ The first render downloads the voice model, and later renders reuse it.
 
 ## Voices
 
-- **Kokoro (default; local, free, no account):**
+- **Kokoro (default; local, free, no account).** Pronunciation comes from Misaki, then Kokoro speaks the phonemes. American voices use American English; British voices use British English. Kokoro runs its full-precision weights. The smaller quantized weights are numerically unstable and are not used.
   - `am_michael` (male, the default)
   - `af_heart` (female)
   - `bf_emma` (British female)
   - `bm_george` (British male)
 
   Set a voice per scene with `"voice"` in the narration file, or for the whole render with `WEBSHOTS_VOICE=af_heart npm run render -- <name>`.
+  If Misaki cannot start, that line falls back to Kokoro's built-in phonemizer and the render says so.
 - **Cloud voices,** only if the user asks and has a key. Install the SDK once, then set the engine:
   - OpenAI: `npm i openai`, then `WEBSHOTS_TTS=openai` (needs `OPENAI_API_KEY`; voices such as `alloy`, `nova`, `onyx`)
   - ElevenLabs: `npm i @elevenlabs/elevenlabs-js`, then `WEBSHOTS_TTS=elevenlabs` (needs `ELEVENLABS_API_KEY`; the voice is an ElevenLabs voice id)
 
-  Run `WEBSHOTS_TTS=<engine> npm run doctor` to confirm it's ready.
+  Run `WEBSHOTS_TTS=<engine> npm run doctor` to confirm it's ready. Cloud voices do not use Misaki. They speak the narration text as written.
+
+## Pronunciation
+
+Misaki turns the narration into Kokoro phonemes. It handles part of speech (`read` present vs past, `record` noun vs verb), numbers, money, abbreviations, and acronyms. Out-of-dictionary words fall back to eSpeak, still in Kokoro's phoneme alphabet.
+
+Check a line without rendering:
+
+```bash
+npm run phonemes -- "The API costs $2.50."
+npm run phonemes -- "I ate a tomato." --british
+```
+
+Three ways to override a word, from weakest to strongest:
+
+1. **Project dictionary**, `pronunciation.json` at the repo root. Copy `pronunciation.example.json`.
+2. **Shot dictionary**, `shots/<name>/pronunciation.json`.
+3. **One line**, either inline `[Word](/phonemes/)` in the narration, or a `"pronounce"` object on that scene.
+
+```json
+{ "scene": "logo", "text": "Nikon released a camera.", "pronounce": { "Nikon": "/ˈnIkɑn/" } }
+```
+
+A value in slashes is phonemes (`"/kˈOkəɹO/"`). Anything else is spoken instead (`"nginx": "engine x"`). For an accent split, use `{ "us": "/…/", "gb": "/…/" }`. Phoneme symbols are listed in [Misaki's EN_PHONES.md](https://github.com/hexgrad/misaki/blob/main/EN_PHONES.md). Changing a dictionary clears that shot's cached voice clips on the next render.
 
 ## Troubleshooting
 
@@ -110,6 +135,7 @@ The first render downloads the voice model, and later renders reuse it.
 - **"stage never became ready" or "scene not found":** check the section ids (`s-<scene>`) and that the script ends with `Webshot.start()`.
 - **A scene feels static** because the narration runs longer than the animation: add idle motion or a second beat to the entrance.
 - **The render fails partway:** the log names the scene. Voice clips are cached, so rerunning after a fix is quick.
+- **A name is pronounced wrong:** fix it with `npm run phonemes`, then a dictionary entry or `[Word](/phonemes/)`. See **Pronunciation**.
 - **They want a walkthrough of a real website instead:** write a custom `<name>.demo.ts` using Argo's `createHumanCursor` and `narration.mark()` (see https://github.com/shreyaskarnik/argo), and keep the same narration file.
 
 ## Commands
@@ -121,6 +147,8 @@ npm run new -- <name> --title "Title"
 npm run check -- <name>                # -> out/<name>/check/sheet.png
 npm run render -- <name>               # -> out/<name>.mp4
 npm run preview -- <name>              # live stage at http://127.0.0.1:8231
+npm run phonemes -- "sentence"         # Misaki phonemes, no video
+npm run test:pronunciation             # dictionary, G2P, and a real Kokoro clip
 npm run list
 ```
 
@@ -129,7 +157,10 @@ npm run list
 - `lib/stage-kit.js`: the stage contract (`Webshot.scene`, `idle`, `Webshot.start`)
 - `lib/runner.ts`: the shared recorder (plays scenes in narration order and holds each until its line ends)
 - `lib/serve.mjs`: serves a shot's stage, and `/vendor/*` from GSAP
-- `scripts/webshots.mjs`: the `new | check | render | preview | list` commands
+- `lib/pronounce.mjs`: pronunciation dictionaries and Misaki `[word](/phonemes/)` overrides
+- `lib/kokoro-misaki.mjs`: Kokoro speech from Misaki phonemes
+- `scripts/misaki_g2p.py`: the Misaki process (English G2P, eSpeak fallback)
+- `scripts/webshots.mjs`: the `new | check | render | preview | list | phonemes` commands
 - `webshots.config.mjs`: video size, voice engine and export settings
 - `template/`: what `npm run new` copies
 - `out/`: build output, never committed
