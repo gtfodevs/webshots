@@ -40,13 +40,13 @@ Each video is a folder in `shots/<name>/` with two hand-made parts:
 
 [Argo](https://github.com/shreyaskarnik/argo) then turns those into a video:
 
-1. It generates each line of narration with the [Kokoro](https://github.com/hexgrad/kokoro) voice, locally and for free.
+1. [Misaki](https://github.com/hexgrad/misaki) turns each line into phonemes (the pronunciation Kokoro was trained on), then [Kokoro](https://github.com/hexgrad/kokoro) speaks them, locally and for free.
 2. Playwright plays each scene in Chromium and holds it until its line ends.
 3. ffmpeg mixes the voice in and exports the MP4.
 
 ```
-narration ──► voice clips ──► clip lengths
-                                  │
+narration ──► Misaki phonemes ──► Kokoro voice clips ──► clip lengths
+                                                        │
 animation ──► recorded scene by scene, timed to each clip ──► MP4
 ```
 
@@ -59,7 +59,7 @@ npm run check -- my-video              # screenshots of every scene
 npm run render -- my-video             # -> out/my-video.mp4
 ```
 
-**Voices cost nothing by default.** Kokoro is an open-source voice model that runs on your machine, with no account or key. Claude can't speak (its API is text only). If you want a ChatGPT or ElevenLabs voice instead, those are paid APIs that need a key; ask the assistant to switch, and see `AGENTS.md`.
+**Voices cost nothing by default.** Kokoro is an open-source voice model that runs on your machine, with no account or key. Misaki, the pronunciation engine Kokoro was built with, runs beside it. Claude can't speak (its API is text only). If you want a ChatGPT or ElevenLabs voice instead, those are paid APIs that need a key; ask the assistant to switch, and see `AGENTS.md`. Brand names and other tricky words can be pinned in `pronunciation.json` or with `[Word](/phonemes/)` in the script.
 
 **Requires:** Node 20+ and ffmpeg. The assistant installs them if they're missing and it's allowed to.
 
@@ -67,4 +67,4 @@ npm run render -- my-video             # -> out/my-video.mp4
 
 ## Credits
 
-[Argo](https://github.com/shreyaskarnik/argo) (MIT) · [GSAP](https://gsap.com) ([standard license](https://gsap.com/standard-license)) · [Kokoro](https://github.com/hexgrad/kokoro) (Apache-2.0) · Playwright · ffmpeg
+[Argo](https://github.com/shreyaskarnik/argo) (MIT) · [GSAP](https://gsap.com) ([standard license](https://gsap.com/standard-license)) · [Kokoro](https://github.com/hexgrad/kokoro) (Apache-2.0) · [Misaki](https://github.com/hexgrad/misaki) (Apache-2.0) · Playwright · ffmpeg
